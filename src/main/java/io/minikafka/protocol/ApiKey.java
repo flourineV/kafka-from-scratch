@@ -5,7 +5,8 @@ import java.util.Optional;
 
 public enum ApiKey {
     METADATA((short) 3, (short) 12, (short) 13, (short) 9),
-    API_VERSIONS((short) 18, (short) 0, (short) 4, (short) 3);
+    API_VERSIONS((short) 18, (short) 0, (short) 4, (short) 3),
+    CREATE_TOPICS((short) 19, (short) 5, (short) 7, (short) 5);
 
     private final short id;
     private final short minVersion;

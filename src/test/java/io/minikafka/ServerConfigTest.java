@@ -21,6 +21,27 @@ class ServerConfigTest {
         assertEquals(1, config.nodeId());
         assertEquals("localhost", config.advertisedHost());
         assertEquals("minikafka-cluster", config.clusterId());
+        assertEquals(1, config.numPartitions());
+        assertEquals(true, config.autoCreateTopicsEnable());
+    }
+
+    @Test
+    void readsTopicDefaults() {
+        Properties properties = properties("num.partitions", "6");
+
+        ServerConfig config = ServerConfig.from(properties, Map.of("MINIKAFKA_AUTO_CREATE_TOPICS_ENABLE", "FALSE"));
+
+        assertEquals(6, config.numPartitions());
+        assertEquals(false, config.autoCreateTopicsEnable());
+    }
+
+    @Test
+    void rejectsInvalidTopicDefaults() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ServerConfig.from(properties("num.partitions", "0"), Map.of()));
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> ServerConfig.from(properties("auto.create.topics.enable", "yes"), Map.of()));
+        assertEquals("'auto.create.topics.enable' must be true or false, got 'yes'", error.getMessage());
     }
 
     @Test

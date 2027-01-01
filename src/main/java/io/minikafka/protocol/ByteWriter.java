@@ -2,6 +2,7 @@ package io.minikafka.protocol;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 
 public final class ByteWriter {
@@ -71,6 +72,14 @@ public final class ByteWriter {
 
     public ByteWriter writeCompactArrayLength(int length) {
         return writeUnsignedVarint(length + 1);
+    }
+
+    public ByteWriter writeCompactInt32Array(List<Integer> values) {
+        writeCompactArrayLength(values.size());
+        for (int value : values) {
+            writeInt32(value);
+        }
+        return this;
     }
 
     public ByteWriter writeEmptyTaggedFields() {

@@ -1,11 +1,12 @@
 package io.minikafka.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import io.minikafka.api.MetadataHandler;
-import io.minikafka.api.RequestDispatcher;
-import io.minikafka.cluster.BrokerNode;
+import io.minikafka.Broker;
+import io.minikafka.ServerConfig;
 import io.minikafka.testing.KafkaWire;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -15,9 +16,17 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.PartitionInfo;
+import org.apache.kafka.common.TopicPartitionInfo;
+import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.message.ApiVersionsResponseData;
 import org.apache.kafka.common.message.MetadataResponseData;
 import org.apache.kafka.common.protocol.ApiKeys;
@@ -26,6 +35,7 @@ import org.apache.kafka.common.protocol.Errors;
 import org.apache.kafka.common.requests.AbstractRequest;
 import org.apache.kafka.common.requests.ApiVersionsRequest;
 import org.apache.kafka.common.requests.MetadataRequest;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,17 +44,17 @@ class KafkaServerTest {
 
     private static final short API_VERSIONS_V4 = 4;
     private static final short METADATA_V13 = 13;
+    private static final int NODE_ID = 1;
+    private static final int DEFAULT_PARTITIONS = 1;
 
-    private KafkaServer server;
+    private Broker broker;
 
     @BeforeEach
     void start() throws IOException {
-        server = new KafkaServer(0);
-        BrokerNode self = new BrokerNode(1, "localhost", server.port());
-        RequestDispatcher dispatcher = new RequestDispatcher(new MetadataHandler(self, "test-cluster"));
+        broker = new Broker(new ServerConfig(0, NODE_ID, "localhost", "test-cluster", DEFAULT_PARTITIONS, true));
         Thread.ofVirtual().start(() -> {
             try {
-                server.serve(dispatcher);
+                broker.serve();
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }
@@ -53,7 +63,7 @@ class KafkaServerTest {
 
     @AfterEach
     void stop() {
-        server.close();
+        broker.close();
     }
 
     @Test
@@ -71,8 +81,8 @@ class KafkaServerTest {
             assertEquals(0, body.remaining());
             assertEquals(Errors.NONE.code(), data.errorCode());
             assertEquals(4, data.apiKeys().find(ApiKeys.API_VERSIONS.id).maxVersion());
-            assertEquals(12, data.apiKeys().find(ApiKeys.METADATA.id).minVersion());
             assertEquals(13, data.apiKeys().find(ApiKeys.METADATA.id).maxVersion());
+            assertEquals(7, data.apiKeys().find(ApiKeys.CREATE_TOPICS.id).maxVersion());
         }
     }
 
@@ -89,7 +99,7 @@ class KafkaServerTest {
             ByteBuffer body = ByteBuffer.wrap(response.body());
             var data = new MetadataResponseData(new ByteBufferAccessor(body), METADATA_V13);
             assertEquals(0, body.remaining());
-            assertEquals(server.port(), data.brokers().iterator().next().port());
+            assertEquals(broker.self().port(), data.brokers().iterator().next().port());
             assertEquals(Errors.UNKNOWN_TOPIC_OR_PARTITION.code(), data.topics().find("orders").errorCode());
         }
     }
@@ -108,15 +118,50 @@ class KafkaServerTest {
     }
 
     @Test
-    void realAdminClientListsTopics() throws Exception {
-        Properties props = new Properties();
-        props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:" + server.port());
-        props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000");
-        props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "5000");
+    void realAdminClientCreatesListsAndDescribesTopics() throws Exception {
+        try (Admin admin = Admin.create(adminProps())) {
+            assertTrue(admin.listTopics().names().get(10, TimeUnit.SECONDS).isEmpty());
 
-        try (Admin admin = Admin.create(props)) {
-            Set<String> topics = admin.listTopics().names().get(10, TimeUnit.SECONDS);
-            assertTrue(topics.isEmpty());
+            admin.createTopics(List.of(new NewTopic("orders", 3, (short) 1))).all().get(10, TimeUnit.SECONDS);
+
+            assertEquals(Set.of("orders"), admin.listTopics().names().get(10, TimeUnit.SECONDS));
+            TopicDescription description = admin.describeTopics(List.of("orders"))
+                    .allTopicNames().get(10, TimeUnit.SECONDS).get("orders");
+            assertEquals(3, description.partitions().size());
+            for (TopicPartitionInfo partition : description.partitions()) {
+                assertEquals(NODE_ID, partition.leader().id());
+                assertEquals(1, partition.replicas().size());
+                assertEquals(1, partition.isr().size());
+            }
+        }
+    }
+
+    @Test
+    void realAdminClientGetsTopicExistsException() throws Exception {
+        try (Admin admin = Admin.create(adminProps())) {
+            admin.createTopics(List.of(new NewTopic("orders", 1, (short) 1))).all().get(10, TimeUnit.SECONDS);
+
+            ExecutionException error = assertThrows(ExecutionException.class, () ->
+                    admin.createTopics(List.of(new NewTopic("orders", 1, (short) 1))).all().get(10, TimeUnit.SECONDS));
+            assertInstanceOf(TopicExistsException.class, error.getCause());
+        }
+    }
+
+    @Test
+    void realProducerAutoCreatesTopicFromMetadata() {
+        Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:" + broker.self().port());
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false");
+        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "5000");
+
+        try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
+            List<PartitionInfo> partitions = producer.partitionsFor("transactions");
+
+            assertEquals(DEFAULT_PARTITIONS, partitions.size());
+            assertEquals(NODE_ID, partitions.get(0).leader().id());
+            assertTrue(broker.topics().find("transactions").isPresent());
         }
     }
 
@@ -161,8 +206,16 @@ class KafkaServerTest {
         }
     }
 
+    private Properties adminProps() {
+        Properties props = new Properties();
+        props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:" + broker.self().port());
+        props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000");
+        props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "5000");
+        return props;
+    }
+
     private Socket connect() throws IOException {
-        Socket socket = new Socket("localhost", server.port());
+        Socket socket = new Socket("localhost", broker.self().port());
         socket.setSoTimeout(5_000);
         return socket;
     }

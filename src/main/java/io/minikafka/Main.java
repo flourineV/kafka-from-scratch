@@ -1,9 +1,5 @@
 package io.minikafka;
 
-import io.minikafka.api.MetadataHandler;
-import io.minikafka.api.RequestDispatcher;
-import io.minikafka.cluster.BrokerNode;
-import io.minikafka.network.KafkaServer;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,17 +19,15 @@ public class Main {
             return;
         }
 
-        try (KafkaServer server = new KafkaServer(config.port())) {
-            BrokerNode self = new BrokerNode(config.nodeId(), config.advertisedHost(), server.port());
-            RequestDispatcher dispatcher = new RequestDispatcher(new MetadataHandler(self, config.clusterId()));
-            System.out.println("MiniKafka node " + self.id() + " listening on port " + server.port());
+        try (Broker broker = new Broker(config)) {
+            System.out.println("MiniKafka node " + broker.self().id() + " listening on port " + broker.self().port());
 
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 System.out.println("Shutting down...");
-                server.close();
+                broker.close();
             }));
 
-            server.serve(dispatcher);
+            broker.serve();
         }
         System.out.println("Stopped.");
     }

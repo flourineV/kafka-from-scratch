@@ -8,9 +8,11 @@ import io.minikafka.protocol.RequestHeader;
 public final class RequestDispatcher {
 
     private final MetadataHandler metadataHandler;
+    private final CreateTopicsHandler createTopicsHandler;
 
-    public RequestDispatcher(MetadataHandler metadataHandler) {
+    public RequestDispatcher(MetadataHandler metadataHandler, CreateTopicsHandler createTopicsHandler) {
         this.metadataHandler = metadataHandler;
+        this.createTopicsHandler = createTopicsHandler;
     }
 
     public byte[] dispatch(RequestHeader header, ByteReader body) {
@@ -24,6 +26,7 @@ public final class RequestDispatcher {
         byte[] responseBody = switch (apiKey) {
             case API_VERSIONS -> ApiVersionsHandler.handle(header);
             case METADATA -> metadataHandler.handle(version, body);
+            case CREATE_TOPICS -> createTopicsHandler.handle(version, body);
         };
 
         ByteWriter response = new ByteWriter().writeInt32(header.correlationId());
