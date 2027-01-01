@@ -44,6 +44,11 @@ class ApiVersionsHandlerTest {
         assertNotNull(apiVersions);
         assertEquals(0, apiVersions.minVersion());
         assertEquals(4, apiVersions.maxVersion());
+
+        ApiVersion metadata = response.apiKeys().find(ApiKeys.METADATA.id);
+        assertNotNull(metadata);
+        assertEquals(12, metadata.minVersion());
+        assertEquals(13, metadata.maxVersion());
     }
 
     private static RequestHeader header(short version) {

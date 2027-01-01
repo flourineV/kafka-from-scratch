@@ -1,5 +1,6 @@
 package io.minikafka.network;
 
+import io.minikafka.api.RequestDispatcher;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -30,7 +31,7 @@ public final class KafkaServer implements AutoCloseable {
     }
 
     @SuppressWarnings("resource")
-    public void serve() throws IOException {
+    public void serve(RequestDispatcher dispatcher) throws IOException {
         while (true) {
             Socket client;
             try {
@@ -42,7 +43,7 @@ public final class KafkaServer implements AutoCloseable {
                 throw e;
             }
             try {
-                clients.submit(new ClientHandler(client));
+                clients.submit(new ClientHandler(client, dispatcher));
             } catch (RejectedExecutionException e) {
                 client.close();
             }

@@ -15,7 +15,32 @@ class ServerConfigTest {
 
     @Test
     void usesDefaultsWhenNothingIsSet() {
-        assertEquals(9092, ServerConfig.from(new Properties(), Map.of()).port());
+        ServerConfig config = ServerConfig.from(new Properties(), Map.of());
+
+        assertEquals(9092, config.port());
+        assertEquals(1, config.nodeId());
+        assertEquals("localhost", config.advertisedHost());
+        assertEquals("minikafka-cluster", config.clusterId());
+    }
+
+    @Test
+    void readsBrokerIdentityFromFileAndEnvironment() {
+        Properties properties = new Properties();
+        properties.setProperty("node.id", "3");
+        properties.setProperty("advertised.host", "broker-3.internal");
+        properties.setProperty("cluster.id", "from-file");
+
+        ServerConfig config = ServerConfig.from(properties, Map.of("MINIKAFKA_CLUSTER_ID", "from-env"));
+
+        assertEquals(3, config.nodeId());
+        assertEquals("broker-3.internal", config.advertisedHost());
+        assertEquals("from-env", config.clusterId());
+    }
+
+    @Test
+    void rejectsNegativeNodeId() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ServerConfig.from(new Properties(), Map.of("MINIKAFKA_NODE_ID", "-1")));
     }
 
     @Test

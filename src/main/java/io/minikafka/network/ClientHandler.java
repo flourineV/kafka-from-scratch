@@ -1,6 +1,7 @@
 package io.minikafka.network;
 
 import io.minikafka.api.RequestDispatcher;
+import io.minikafka.protocol.ByteReader;
 import io.minikafka.protocol.RequestHeader;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -18,10 +19,12 @@ final class ClientHandler implements Runnable {
 
     private final Socket socket;
     private final SocketAddress remote;
+    private final RequestDispatcher dispatcher;
 
-    ClientHandler(Socket socket) {
+    ClientHandler(Socket socket, RequestDispatcher dispatcher) {
         this.socket = socket;
         this.remote = socket.getRemoteSocketAddress();
+        this.dispatcher = dispatcher;
     }
 
     @Override
@@ -45,11 +48,11 @@ final class ClientHandler implements Runnable {
 
                 byte[] payload = new byte[size];
                 in.readFully(payload);
-                RequestHeader header = RequestHeader.parse(ByteBuffer.wrap(payload));
+                ByteReader reader = new ByteReader(ByteBuffer.wrap(payload));
+                RequestHeader header = RequestHeader.parse(reader);
                 System.out.println("Request from " + remote + ": " + header);
 
-                byte[] body = RequestDispatcher.dispatch(header);
-                writeResponse(out, header.correlationId(), body);
+                writeResponse(out, dispatcher.dispatch(header, reader));
             }
         } catch (IllegalArgumentException e) {
             System.out.println("Malformed request from " + remote + ": " + e.getMessage());
@@ -59,10 +62,9 @@ final class ClientHandler implements Runnable {
         System.out.println("Client disconnected: " + remote);
     }
 
-    private static void writeResponse(DataOutputStream out, int correlationId, byte[] body) throws IOException {
-        out.writeInt(Integer.BYTES + body.length);
-        out.writeInt(correlationId);
-        out.write(body);
+    private static void writeResponse(DataOutputStream out, byte[] response) throws IOException {
+        out.writeInt(response.length);
+        out.write(response);
         out.flush();
     }
 }

@@ -7,7 +7,6 @@ import io.minikafka.protocol.RequestHeader;
 
 public final class ApiVersionsHandler {
 
-    private static final short FIRST_FLEXIBLE_VERSION = 3;
     private static final short FIRST_VERSION_WITH_THROTTLE_TIME = 1;
     private static final short FALLBACK_VERSION = 0;
     private static final int THROTTLE_TIME_MS = 0;
@@ -23,8 +22,8 @@ public final class ApiVersionsHandler {
         return encode(ErrorCode.NONE, version);
     }
 
-    static byte[] encode(ErrorCode error, short version) {
-        boolean flexible = version >= FIRST_FLEXIBLE_VERSION;
+    private static byte[] encode(ErrorCode error, short version) {
+        boolean flexible = ApiKey.API_VERSIONS.isFlexible(version);
         ApiKey[] supported = ApiKey.values();
         ByteWriter writer = new ByteWriter();
 
