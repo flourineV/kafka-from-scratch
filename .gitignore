@@ -1,0 +1,31 @@
+# Build output
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# Runtime data (broker log dirs, raft metadata dirs)
+data/
+logs/
+/tmp/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+bin/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local overrides
+*.local.properties
+
+# Environment (copy .env.example to .env)
+.env
+.env.*
+!.env.example
