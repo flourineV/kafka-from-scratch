@@ -6,11 +6,20 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import org.apache.kafka.common.message.ApiVersionsResponseData;
+import org.apache.kafka.common.protocol.ApiKeys;
+import org.apache.kafka.common.protocol.ByteBufferAccessor;
+import org.apache.kafka.common.protocol.Errors;
+import org.apache.kafka.common.requests.ApiVersionsRequest;
+import org.apache.kafka.common.requests.RequestHeader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class KafkaServerTest {
+
+    private static final short API_VERSIONS_V4 = 4;
 
     private KafkaServer server;
 
@@ -32,15 +41,18 @@ class KafkaServerTest {
     }
 
     @Test
-    void echoesCorrelationId() throws IOException {
+    void answersRealApiVersionsRequest() throws IOException {
         try (Socket socket = connect()) {
             var in = new DataInputStream(socket.getInputStream());
             var out = new DataOutputStream(socket.getOutputStream());
 
-            sendRequest(out, 311908132);
+            sendApiVersionsRequest(out, 311908132);
+            Response response = readResponse(in);
 
-            assertEquals(4, in.readInt());
-            assertEquals(311908132, in.readInt());
+            assertEquals(311908132, response.correlationId());
+            ApiVersionsResponseData data = parseApiVersions(response.body(), API_VERSIONS_V4);
+            assertEquals(Errors.NONE.code(), data.errorCode());
+            assertEquals(4, data.apiKeys().find(ApiKeys.API_VERSIONS.id).maxVersion());
         }
     }
 
@@ -51,9 +63,8 @@ class KafkaServerTest {
             var out = new DataOutputStream(socket.getOutputStream());
 
             for (int correlationId = 1; correlationId <= 3; correlationId++) {
-                sendRequest(out, correlationId);
-                assertEquals(4, in.readInt());
-                assertEquals(correlationId, in.readInt());
+                sendApiVersionsRequest(out, correlationId);
+                assertEquals(correlationId, readResponse(in).correlationId());
             }
         }
     }
@@ -67,25 +78,56 @@ class KafkaServerTest {
             out.writeInt(-1);
             out.flush();
 
-            assertEquals(-1, in.read()); // server closed the connection -> EOF
+            assertEquals(-1, in.read());
+        }
+    }
+
+    @Test
+    void closesConnectionOnUnknownApiKey() throws IOException {
+        try (Socket socket = connect()) {
+            var in = new DataInputStream(socket.getInputStream());
+            var out = new DataOutputStream(socket.getOutputStream());
+
+            out.writeInt(8);
+            out.writeShort(999);
+            out.writeShort(0);
+            out.writeInt(1);
+            out.flush();
+
+            assertEquals(-1, in.read());
         }
     }
 
     private Socket connect() throws IOException {
         Socket socket = new Socket("localhost", server.port());
-        socket.setSoTimeout(5_000); // never let a test hang forever
+        socket.setSoTimeout(5_000);
         return socket;
     }
 
-    private static void sendRequest(DataOutputStream out, int correlationId) throws IOException {
-        byte[] clientId = "test".getBytes();
-        int size = 2 + 2 + 4 + 2 + clientId.length;
-        out.writeInt(size);
-        out.writeShort(18); // api_key = ApiVersions
-        out.writeShort(4);  // api_version
-        out.writeInt(correlationId);
-        out.writeShort(clientId.length);
-        out.write(clientId);
+    private static void sendApiVersionsRequest(DataOutputStream out, int correlationId) throws IOException {
+        RequestHeader header = new RequestHeader(ApiKeys.API_VERSIONS, API_VERSIONS_V4, "test", correlationId);
+        ByteBuffer payload = new ApiVersionsRequest.Builder().build(API_VERSIONS_V4).serializeWithHeader(header);
+
+        out.writeInt(payload.remaining());
+        out.write(payload.array(), payload.arrayOffset() + payload.position(), payload.remaining());
         out.flush();
+    }
+
+    private static Response readResponse(DataInputStream in) throws IOException {
+        int size = in.readInt();
+        int correlationId = in.readInt();
+        byte[] body = new byte[size - Integer.BYTES];
+        in.readFully(body);
+        return new Response(correlationId, body);
+    }
+
+    private static ApiVersionsResponseData parseApiVersions(byte[] body, short version) {
+        ByteBuffer buffer = ByteBuffer.wrap(body);
+        ApiVersionsResponseData data = new ApiVersionsResponseData(new ByteBufferAccessor(buffer), version);
+        assertEquals(0, buffer.remaining(), "every byte must be consumed");
+        return data;
+    }
+
+    private record Response(int correlationId, byte[] body) {
     }
 }

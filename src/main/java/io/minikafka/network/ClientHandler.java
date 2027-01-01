@@ -1,5 +1,6 @@
 package io.minikafka.network;
 
+import io.minikafka.api.RequestDispatcher;
 import io.minikafka.protocol.RequestHeader;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -47,7 +48,8 @@ final class ClientHandler implements Runnable {
                 RequestHeader header = RequestHeader.parse(ByteBuffer.wrap(payload));
                 System.out.println("Request from " + remote + ": " + header);
 
-                writeResponse(out, header);
+                byte[] body = RequestDispatcher.dispatch(header);
+                writeResponse(out, header.correlationId(), body);
             }
         } catch (IllegalArgumentException e) {
             System.out.println("Malformed request from " + remote + ": " + e.getMessage());
@@ -57,9 +59,10 @@ final class ClientHandler implements Runnable {
         System.out.println("Client disconnected: " + remote);
     }
 
-    private static void writeResponse(DataOutputStream out, RequestHeader header) throws IOException {
-        out.writeInt(Integer.BYTES);
-        out.writeInt(header.correlationId());
+    private static void writeResponse(DataOutputStream out, int correlationId, byte[] body) throws IOException {
+        out.writeInt(Integer.BYTES + body.length);
+        out.writeInt(correlationId);
+        out.write(body);
         out.flush();
     }
 }
